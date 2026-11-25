@@ -1261,15 +1261,15 @@ bool StrongholdProtocolTaskPlugin::can_buy_card(
         return vacancy_purchase_tile(board, card, slots).has_value();
     }
     const auto role = StrongholdProtocol.get_role(card.name);
+    const auto held = board.purchases.find(card.name);
+    // 手里正好两张：买下这张即合成精锐并换一次免费三选一，优先于满级不买五阶以下的限制。
+    const bool completes_merge = card.cost > 0 && held != board.purchases.end() && held->second.unmerged == 2;
     if (role == battle::Role::Unknown || role == battle::Role::Drone ||
-        (phase == ShopPhase::Maxed && card.cost > 0 && card.tier < 5)) {
+        (phase == ShopPhase::Maxed && card.cost > 0 && card.tier < 5 && !completes_merge)) {
         return false;
     }
-    if (card.cost > 0) {
-        const auto copies = board.purchases.find(card.name);
-        if (copies != board.purchases.end() && copies->second.unmerged == 2) {
-            return true;
-        }
+    if (completes_merge) {
+        return true;
     }
     if (role == battle::Role::Medic) {
         const auto field = field_medic_tier(board);
@@ -1441,19 +1441,24 @@ std::optional<StrongholdProtocolTaskPlugin::ShopCard> StrongholdProtocolTaskPlug
     };
     std::optional<ShopCard> best;
     const bool missing_medic = !field_medic_tier(board);
-    std::tuple<bool, bool, std::pair<Group, int>, bool, int> best_score;
+    std::tuple<bool, bool, bool, std::pair<Group, int>, bool, int> best_score;
     for (const auto& card : cards) {
         const bool free = card.cost == 0;
-        if (!card.is_oper || card.empty || card.cost < 0 || card.cost > gold || (!free && card.tier < 5)) {
+        const auto copies = board.purchases.find(card.name);
+        // 满级后通常不买五阶以下，但手里正好两张时例外：合成精锐同时换一次免费三选一。
+        const bool completes_merge =
+            card.cost > 0 && !card.name.empty() && copies != board.purchases.end() && copies->second.unmerged == 2;
+        if (!card.is_oper || card.empty || card.cost < 0 || card.cost > gold ||
+            (!free && card.tier < 5 && !completes_merge)) {
             continue;
         }
         const bool suitable = can_buy_card(board, card, ShopPhase::Maxed, slots);
         if (!free && !card.name.empty() && !suitable) {
             continue;
         }
-        const auto copies = board.purchases.find(card.name);
         // 免费三选一必须领走一张。有合适的赠卡时才跳过多余的医疗。
         const auto score = std::tuple { free,
+                                        completes_merge,
                                         !free || suitable,
                                         rank(card),
                                         missing_medic && suitable && is_medic(card.name),
@@ -2059,6 +2064,24 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         }
         if (!shop.maxed && !upgrade_pending && shop.gold != 0) {
             // 剩余资金买干员（资金不跨回合，不买装备）
+            // 先把手里已有两张的同名干员补齐第三张：合成精锐并换一次免费三选一。
+            for (const auto& card : read_shop_cards(image)) {
+                if (!card.is_oper || card.empty || card.name.empty() || card.cost <= 0) {
+                    continue;
+                }
+                const auto held = board.purchases.find(card.name);
+                if (held == board.purchases.end() || held->second.unmerged != 2) {
+                    continue;
+                }
+                const auto gold_now = read_gold(image);
+                if (gold_now && card.cost > *gold_now) {
+                    break;
+                }
+                if (buy_and_deploy(board, card, ShopPhase::Early) == PurchaseResult::Bought) {
+                    image = ctrler()->get_image();
+                }
+                break;
+            }
             for (const auto& card : read_shop_cards(image)) {
                 image = ctrler()->get_image();
                 const auto gold = read_gold(image);
