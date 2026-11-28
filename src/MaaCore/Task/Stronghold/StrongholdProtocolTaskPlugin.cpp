@@ -610,10 +610,12 @@ StrongholdProtocolTaskPlugin::StrategyResult StrongholdProtocolTaskPlugin::pick_
                sleep(scroll_task->post_delay);
     };
 
-    constexpr int max_pages = 8;
+    // 独立模拟用完整策略库，列表比极速模式长得多；到底由滚动条判据决定，页数只作死循环保险
+    constexpr int max_pages = 40;
+    constexpr int max_rewind = 40;
     auto image = ctrler()->get_image();
     auto thumb = scrollbar(image);
-    for (int page = 0; thumb && thumb->y > track_top + 2 && page < max_pages; ++page) {
+    for (int page = 0; thumb && thumb->y > track_top + 2 && page < max_rewind; ++page) {
         const int previous_top = thumb->y;
         const bool swiped = scroll(true);
         image = ctrler()->get_image();
